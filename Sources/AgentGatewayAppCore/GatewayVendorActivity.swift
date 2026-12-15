@@ -37,6 +37,11 @@ func parseVendorActivity(data: Data, object: [String: Any], vendor: GatewayVendo
           stepUpdate["step_type"] as? String == "tool" else {
       return ParsedVendorActivity()
     }
+  case .muse:
+    let payloadType = object["payload_type"] as? String ?? ""
+    guard payloadType == "tool.result" || payloadType == "task.lifecycle.side_effect_intent" else {
+      return ParsedVendorActivity()
+    }
   case .cursorAPI, .openAI, .anthropic, .gemini, .openRouter:
     return ParsedVendorActivity()
   }
@@ -46,6 +51,7 @@ func parseVendorActivity(data: Data, object: [String: Any], vendor: GatewayVendo
   case .codex: return codexActivity(value)
   case .cursor: return cursorActivity(value)
   case .antigravity: return antigravityActivity(value)
+  case .muse: return museActivity(value)
   case .cursorAPI, .openAI, .anthropic, .gemini, .openRouter: return ParsedVendorActivity()
   }
 }
@@ -429,6 +435,71 @@ private func antigravityToolKind(_ name: String) -> ACPToolKind {
   case "run_command", "send_command_input", "command_status": .execute
   case "grep_search", "find_by_name", "list_dir": .search
   case "search_web", "read_url_content", "open_browser_url", "read_browser_page": .fetch
+  default: .other
+  }
+}
+
+// MARK: - Muse
+
+/// Muse (`muse exec --json`) tool lifecycle and result events:
+/// - `task.lifecycle.side_effect_intent` with `payload.event.operation == "tool:<name>"`
+/// - `tool.result` with `payload.call_id`, `payload.correlation_facts.tool_name`, `outcome`, and `text`.
+private func museActivity(_ value: ACPJSONValue) -> ParsedVendorActivity {
+  var activity = ParsedVendorActivity()
+  let payloadType = value["payload_type"]?.stringValue
+  guard let payload = value["payload"] else { return activity }
+  if payloadType == "task.lifecycle.side_effect_intent" {
+    guard let event = payload["event"],
+          let operation = event["operation"]?.stringValue,
+          operation.hasPrefix("tool:") else {
+      return activity
+    }
+    let name = String(operation.dropFirst("tool:".count))
+    let idempotencyKey = event["idempotency_key"]?.stringValue
+    let id: String
+    if let idempotencyKey, idempotencyKey.hasPrefix("tool:") {
+      id = String(idempotencyKey.dropFirst("tool:".count))
+    } else {
+      id = payload["task_id"]?.stringValue ?? "tool"
+    }
+    activity.toolCalls.append(GatewayToolCallEvent(
+      toolCallId: id,
+      name: name,
+      title: name,
+      kind: museToolKind(name),
+      status: .inProgress
+    ))
+    return activity
+  }
+  if payloadType == "tool.result" {
+    let id = payload["call_id"]?.stringValue ?? "tool"
+    let facts = payload["correlation_facts"]
+    let name = facts?["tool_name"]?.stringValue
+    let outcome = facts?["outcome"]?.stringValue?.lowercased()
+    let status: ACPToolCallStatus = (outcome == nil || outcome == "success" || outcome == "ok")
+      ? .completed
+      : .failed
+    let output = payload["text"]?.stringValue
+    activity.toolCalls.append(GatewayToolCallEvent(
+      toolCallId: id,
+      name: name,
+      title: name,
+      kind: name.map(museToolKind),
+      status: status,
+      outputText: output
+    ))
+    return activity
+  }
+  return activity
+}
+
+private func museToolKind(_ name: String) -> ACPToolKind {
+  switch name {
+  case "read_file", "view_file": .read
+  case "write_file", "edit_file", "apply_patch", "delete_file": .edit
+  case "shell", "run_shell", "bash", "exec_command": .execute
+  case "grep", "glob", "find_files", "list_dir", "search": .search
+  case "web_search", "web_fetch", "fetch_url": .fetch
   default: .other
   }
 }

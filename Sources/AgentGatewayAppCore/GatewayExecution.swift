@@ -334,6 +334,7 @@ func defaultGatewayExecutable(_ vendor: GatewayVendor) -> String {
   case .claudeCode: "claude"
   case .cursor: "cursor-agent"
   case .antigravity: "agy"
+  case .muse: "muse"
   case .openAI, .anthropic, .gemini, .openRouter, .cursorAPI: ""
   }
 }
@@ -446,6 +447,22 @@ func cliCommand(
     }
     arguments += params.arguments
     arguments.append("-p=\(prompt)")
+    return GatewayCLICommand(
+      executable: executable,
+      arguments: arguments,
+      environment: [:],
+      stdin: ""
+    )
+  case .muse:
+    var arguments = ["exec", "--json"]
+    if params.sessionMode == .reuse, let sessionId = params.sessionId {
+      arguments += ["--session-id", sessionId]
+    }
+    if !params.model.isEmpty {
+      arguments += ["--model", params.model]
+    }
+    arguments += params.arguments
+    arguments += ["--", prompt]
     return GatewayCLICommand(
       executable: executable,
       arguments: arguments,
@@ -699,6 +716,45 @@ private func parseVendorText(_ object: [String: Any], vendor: GatewayVendor) -> 
       )
     }
     return ParsedVendorEvent(type: event, sessionId: conversationId)
+  case .muse:
+    let payloadType = object["payload_type"] as? String ?? type
+    let stream = object["stream"] as? [String: Any]
+    let streamKind = stream?["kind"] as? String
+    let museSessionId = (streamKind == "session" || streamKind == "exec.usage")
+      ? (stream?["id"] as? String ?? sessionId)
+      : sessionId
+    let payload = object["payload"] as? [String: Any]
+    let payloadKind = payload?["kind"] as? String
+    if payloadType == "run.output.delta" || payloadKind == "run_output_delta" {
+      return ParsedVendorEvent(
+        type: payloadType,
+        delta: payload?["text"] as? String,
+        sessionId: museSessionId
+      )
+    }
+    if payloadType == "run.reasoning.delta" || payloadKind == "run_reasoning_delta" {
+      return ParsedVendorEvent(
+        type: payloadType,
+        thinkingDelta: payload?["text"] as? String,
+        sessionId: museSessionId
+      )
+    }
+    if payloadType == "run.terminal.completed"
+      || (payloadKind == "run_terminal" && (payload?["terminal"] as? String) == "completed") {
+      return ParsedVendorEvent(
+        type: payloadType,
+        snapshot: payload?["text"] as? String,
+        sessionId: museSessionId
+      )
+    }
+    if payloadType == "run.usage" || payloadKind == "run_usage" {
+      return ParsedVendorEvent(
+        type: payloadType,
+        usage: parseMuseUsage(payload?["models"]),
+        sessionId: museSessionId
+      )
+    }
+    return ParsedVendorEvent(type: payloadType, sessionId: museSessionId)
   case .openAI:
     // The Responses SSE stream reports several `delta`-carrying events;
     // only output_text belongs in the answer, reasoning summaries are
@@ -759,4 +815,26 @@ private func parseUsage(_ value: Any?) -> GatewayUsage? {
   let total = object["total_tokens"] as? Int ?? object["totalTokenCount"] as? Int
   guard input != nil || output != nil || total != nil else { return nil }
   return GatewayUsage.merge(GatewayUsage(inputTokens: input, outputTokens: output, totalTokens: total), nil)
+}
+
+private func parseMuseUsage(_ value: Any?) -> GatewayUsage? {
+  guard let models = value as? [[String: Any]], !models.isEmpty else { return nil }
+  var input = 0
+  var output = 0
+  var hasTokens = false
+  for entry in models {
+    if let value = entry["input_tokens"] as? Int {
+      input += value
+      hasTokens = true
+    }
+    if let value = entry["output_tokens"] as? Int {
+      output += value
+      hasTokens = true
+    }
+  }
+  guard hasTokens else { return nil }
+  return GatewayUsage.merge(
+    GatewayUsage(inputTokens: input, outputTokens: output, totalTokens: input + output),
+    nil
+  )
 }

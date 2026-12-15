@@ -9,6 +9,7 @@ public enum GatewayVendor: String, Codable, CaseIterable, Sendable {
   case codex
   case cursor
   case antigravity
+  case muse
   case cursorAPI = "cursor-api"
   case openAI = "openai"
   case anthropic
@@ -17,7 +18,7 @@ public enum GatewayVendor: String, Codable, CaseIterable, Sendable {
 
   public var isCLI: Bool {
     switch self {
-    case .claudeCode, .codex, .cursor, .antigravity:
+    case .claudeCode, .codex, .cursor, .antigravity, .muse:
       true
     case .openAI, .anthropic, .gemini, .openRouter, .cursorAPI:
       false

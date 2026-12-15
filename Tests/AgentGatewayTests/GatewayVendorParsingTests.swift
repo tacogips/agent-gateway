@@ -137,3 +137,45 @@ import Testing
   #expect(result.sessionId == "conv-1")
   #expect(result.usage == GatewayUsage(inputTokens: 10, outputTokens: 4, totalTokens: 14))
 }
+
+@Test func museStreamEventsAndCLICommand() throws {
+  let command = try cliCommand(GatewayExecuteParams(
+    vendor: .muse,
+    model: "muse-spark-1.3",
+    prompt: "hello",
+    arguments: ["--reasoning-effort", "high", "--disable-approval"],
+    sessionMode: .reuse,
+    sessionId: "01a27b8a-4f12-7103-b542-798054970643"
+  ))
+  #expect(command.executable == "muse")
+  #expect(command.arguments == [
+    "exec", "--json",
+    "--session-id", "01a27b8a-4f12-7103-b542-798054970643",
+    "--model", "muse-spark-1.3",
+    "--reasoning-effort", "high",
+    "--disable-approval",
+    "--", "hello"
+  ])
+  #expect(command.stdin.isEmpty)
+
+  let delta = parseVendorJSON(
+    #"{"stream":{"kind":"session","id":"sess-1"},"payload_type":"run.output.delta","payload":{"kind":"run_output_delta","text":"Hel"}}"#,
+    vendor: .muse
+  )
+  #expect(delta.delta == "Hel")
+  #expect(delta.sessionId == "sess-1")
+
+  let usage = parseVendorJSON(
+    #"{"stream":{"kind":"exec.usage","id":"sess-1"},"payload_type":"run.usage","payload":{"kind":"run_usage","models":[{"model":"muse-spark-1.3","input_tokens":100,"output_tokens":20}]}}"#,
+    vendor: .muse
+  )
+  #expect(usage.sessionId == "sess-1")
+  #expect(usage.usage == GatewayUsage(inputTokens: 100, outputTokens: 20, totalTokens: 120))
+
+  let terminal = parseVendorJSON(
+    #"{"stream":{"kind":"session","id":"sess-1"},"payload_type":"run.terminal.completed","payload":{"kind":"run_terminal","terminal":"completed","text":"Hello","reason":null}}"#,
+    vendor: .muse
+  )
+  #expect(terminal.snapshot == "Hello")
+  #expect(terminal.sessionId == "sess-1")
+}

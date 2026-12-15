@@ -138,6 +138,21 @@ private func activity(_ line: String, _ vendor: GatewayVendor) -> ParsedVendorAc
   #expect(done?.outputText == "10 lines")
 }
 
+@Test func museToolEventsMapToToolCalls() {
+  let started = #"{"payload_type":"task.lifecycle.side_effect_intent","payload":{"kind":"task_lifecycle","task_id":"task-1","event":{"kind":"side_effect_intent","operation":"tool:read_file","idempotency_key":"tool:call_123"}}}"#
+  #expect(activity(started, .muse).toolCalls == [GatewayToolCallEvent(
+    toolCallId: "call_123", name: "read_file", title: "read_file", kind: .read, status: .inProgress
+  )])
+
+  let modelIntent = #"{"payload_type":"task.lifecycle.side_effect_intent","payload":{"kind":"task_lifecycle","task_id":"task-2","event":{"kind":"side_effect_intent","operation":"model.meta.response","idempotency_key":"model:1"}}}"#
+  #expect(activity(modelIntent, .muse).toolCalls.isEmpty)
+
+  let completed = #"{"payload_type":"tool.result","payload":{"kind":"tool_result","call_id":"call_123","text":"1|0.3.13","correlation_facts":{"tool_name":"read_file","outcome":"success"}}}"#
+  #expect(activity(completed, .muse).toolCalls == [GatewayToolCallEvent(
+    toolCallId: "call_123", name: "read_file", title: "read_file", kind: .read, status: .completed, outputText: "1|0.3.13"
+  )])
+}
+
 @Test func apiVendorLinesCarryNoActivity() {
   let line = #"{"type":"tool_call","subtype":"started","call_id":"c1","tool_call":{"readToolCall":{"args":{}}}}"#
   #expect(activity(line, .openAI) == ParsedVendorActivity())
