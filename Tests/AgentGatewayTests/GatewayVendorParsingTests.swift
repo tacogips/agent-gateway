@@ -150,6 +150,7 @@ import Testing
   #expect(command.executable == "muse")
   #expect(command.arguments == [
     "exec", "--json",
+    "--contributor-mode", "off",
     "--session-id", "01a27b8a-4f12-7103-b542-798054970643",
     "--model", "muse-spark-1.3",
     "--reasoning-effort", "high",
@@ -157,6 +158,19 @@ import Testing
     "--", "hello"
   ])
   #expect(command.stdin.isEmpty)
+
+  let explicitContributor = try cliCommand(GatewayExecuteParams(
+    vendor: .muse,
+    model: "muse-spark-1.3",
+    prompt: "hello",
+    arguments: ["--contributor-mode", "on"]
+  ))
+  #expect(explicitContributor.arguments == [
+    "exec", "--json",
+    "--model", "muse-spark-1.3",
+    "--contributor-mode", "on",
+    "--", "hello"
+  ])
 
   let delta = parseVendorJSON(
     #"{"stream":{"kind":"session","id":"sess-1"},"payload_type":"run.output.delta","payload":{"kind":"run_output_delta","text":"Hel"}}"#,

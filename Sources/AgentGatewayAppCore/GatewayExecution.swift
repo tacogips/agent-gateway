@@ -455,6 +455,9 @@ func cliCommand(
     )
   case .muse:
     var arguments = ["exec", "--json"]
+    if !params.arguments.contains(where: { $0 == "--contributor-mode" || $0.hasPrefix("--contributor-mode=") }) {
+      arguments += ["--contributor-mode", "off"]
+    }
     if params.sessionMode == .reuse, let sessionId = params.sessionId {
       arguments += ["--session-id", sessionId]
     }
